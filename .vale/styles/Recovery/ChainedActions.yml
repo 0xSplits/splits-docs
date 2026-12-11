@@ -1,0 +1,7 @@
+extends: existence
+message: 'Consider putting the next action in a separate step.'
+level: warning
+scope: sentence
+ignorecase: true
+tokens:
+  - '\bthen\s+(?:choose|click|connect|enter|open|select|sign|tap|verify)\b'

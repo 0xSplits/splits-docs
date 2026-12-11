@@ -1,0 +1,6 @@
+extends: metric
+message: 'This sentence exceeds 25 words. Consider splitting it.'
+level: warning
+scope: sentence
+formula: words
+max: 25

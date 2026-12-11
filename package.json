@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vocs dev",
-    "lint:prose": "node scripts/check-prose.mjs --selftest && node scripts/check-prose.mjs --strict src/pages/solutions",
+    "lint:prose": "node scripts/lint-prose.mjs",
     "prebuild": "pnpm lint:prose && tsx scripts/og-images.tsx",
     "build": "vocs build",
     "preview": "vocs preview",
