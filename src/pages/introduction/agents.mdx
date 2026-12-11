@@ -1,140 +1,156 @@
 ---
 title: Agents & API
-description: "Operate Splits via the API or self-describing CLI, or connect AI tools over MCP: browser login, agent members, scopes, the proposal model, headless signing, and output tuning."
+description: "Set up the Splits CLI or local MCP, connect a workspace, read balances, and propose, review, and sign transactions."
 ---
 
 # Agents & API [Operate Splits programmatically via the API, CLI, or MCP]
 
 The Splits API and CLI let applications, scripts, and agents operate Splits programmatically. The CLI also runs as an MCP server for AI tools (Claude Code, Cursor, Codex, and others).
 
-**The CLI is self-describing, and it, not this page, is the reference for the command surface:**
+This page covers what the CLI manifest doesn't: how an agent gets access, what it is inside a workspace, scopes, the proposal model, headless signing, and output tuning. Use the manifest for the full command reference:
 
 ```bash
 npx @splits/splits-cli@latest --llms   # machine-readable manifest of every command
 ```
 
-Every command answers `--help` and `--schema`, and over [MCP](#connect-to-ai-tools-mcp) each command is exposed as a tool with its schema. This page covers what the manifest doesn't: how an agent gets access, what an agent is inside a workspace, scopes, the proposal model, headless signing, and output tuning.
+Use `--help` or `--schema` for a specific command.
 
-## Get set up
+<a id="get-set-up" />
 
-Install the CLI where the agent runs.
+## Choose your setup
 
-```bash
-npm install -g @splits/splits-cli@latest   # or run via npx @splits/splits-cli@latest
-```
-
-Then give it access to a workspace in one of two ways.
-
-### Sign in from the browser
-
-The agent asks for access, and you approve it in the browser. No API key is copied or pasted, and the key never appears in the agent's output or conversation.
+Install the CLI where the agent runs:
 
 ```bash
-splits auth login --client-name "Claude Code"
+npm install -g @splits/splits-cli@latest
 ```
 
-1. The CLI generates a local signing key, opens an approval page in the app, and prints a code. The request expires after 10 minutes.
-2. You sign in to Splits, enter the code, and pick a tab:
-   - *Connect*: choose one of your workspaces and the key's [scopes](#scopes). The **Owner** scope is offered only in workspaces where you are an Owner, and granting it makes the agent an Owner too.
-   - *Create*: create a new workspace with the agent's key on its Treasury. See [Creating a workspace from an agent](/workspaces#from-an-agent).
-3. The CLI saves the API key as a workspace and the agent's signing key as a local key in `~/.splits/config.json`, then makes the workspace active.
+<a id="connect-to-ai-tools-mcp" />
 
-The approval makes the agent an [agent member](/members#agent-members) of the workspace, named after the `--client-name` you passed. The server registers the agent's signing address, and the API key acts as that member. The signing key is available in `splits auth whoami` with its `signerId`; there is no need to create and register another key after browser login.
+### Local MCP (stdio)
 
-Under MCP, or when an agent runs the CLI in a shell tool and can't show you its output while it waits, the same flow is two calls: `splits auth login-start --client-name "..."` returns the URL and the code to show you, and `splits auth login-status` waits for the approval and saves the key.
+Run `splits mcp add` to register the server with installed AI tools, or set the client's stdio command to `npx @splits/splits-cli@latest --mcp`. Local MCP uses the same workspace aliases and signing keys as the CLI. The rest of this guide uses CLI commands; local MCP exposes them as tools, such as `accounts_balances`.
 
-A newly generated signing key stays in pending-login data until `splits auth login-status` collects approval. **Browser approval alone does not add it to the local signing-key list.**
+## Get workspace access
 
-### Or bring an API key
+- **Join an existing workspace.** The agent runs `splits auth login-start --client-name "Claude Code"` (`auth_login-start` in MCP). The person approves on the *Connect* tab and chooses the agent's [scopes](#scopes).
+- **Create with browser approval.** The agent runs `splits workspace create --name "Acme" --client-name "Claude Code"` (`workspace_create` in MCP). The person approves on the *Create* tab and becomes a workspace Owner. If the agent's shell can't show output while a command waits, start with `splits auth login-start` as in the first path and ask the person to choose *Create*.
+- **Create without browser approval.** Use this path only if the person requests it or no one can approve. The agent runs `splits workspace create-agent-owned --name "Acme" --client-name "Claude Code" --recovery-email ops@example.com`, using an email address the person supplied. The agent is the only workspace Owner at creation, and its signing key is a Treasury signer. The recovery email controls the Root account, which can reset Treasury signers. The person becomes a workspace Owner too when they sign in with that email.
 
-Create a key in [Settings > API Keys](https://app.splits.org/settings/team/api-keys/) with the scopes you need. Copy the key (it starts with `sk_`) and save it somewhere secure. You won't be able to see it again. A key created here acts as you: the agent's actions are recorded under your member, not under an agent of its own.
+See [From an agent](/workspaces#from-an-agent) for recovery and Treasury co-signer options.
+
+`--client-name` is a display label, not a registered client ID. Use a label the approver will recognize, such as the agent's name. If `auth login-start` times out requesting the signing challenge, retry it; that step does not create an approval request.
+
+<a id="sign-in-from-the-browser" />
+
+### Complete browser approval
+
+This step applies to joining an existing workspace or creating one with browser approval.
+
+1. **Agent:** Share the approval URL and code from the workspace access request. If the command returned without waiting, run `splits auth login-status --request-id <requestId>` (`auth_login-status` in MCP) to wait for that request's approval.
+2. **Human approver:** Open the URL, sign in, enter the code, and approve before the request expires in 10 minutes.
+3. **Agent:** Confirm the login command completed. The CLI saves the API key and signing key locally and makes the workspace active. **No API key needs to be copied or pasted.**
+
+## Verify access
+
+Run `splits auth whoami` (`auth_whoami` in MCP). Check the workspace, member, and scopes before proceeding. Browser approval already registers the agent's signing key. Use its `localKeys[].signerId` if the key needs to be added to an account.
+
+## Read balances
+
+With **Read** scope, list accounts and check an account's balances. Chain ID `8453` limits this query to Base.
 
 ```bash
-echo $SPLITS_API_KEY | splits auth login   # pipe it, so the key stays out of shell history and tool-call transcripts
-splits auth whoami                          # verify: workspace, scopes, the user the key acts as, local signing keys
+splits accounts list
+splits accounts balances "<account-address>" --chain-ids 8453
 ```
 
-The `SPLITS_API_KEY` environment variable also works and takes precedence over every saved workspace, which suits CI and headless contexts.
+Run `splits transactions list --memo "Top up"` to search history by memo. For other filters, see [The model](#the-model).
+
+## Propose, review, and sign
+
+The agent needs **Write** scope to [propose a transaction](/transactions). A proposal moves no funds until the account's signers meet its threshold and the transaction executes. **API scopes do not grant signing authority.**
+
+<a id="fund-an-agent-account" />
+<a id="examples" />
+
+### Request a top-up from another workspace
+
+Prerequisites: a saved login with **Write** scope in the funding workspace and the address of the account set aside for the agent's spending. See [Budgets and top-ups](/solutions/ai-agents#budgets-and-top-ups).
+
+Propose a transfer of 25 USDC on Base from the funding workspace's Treasury:
+
+```bash
+splits transactions create transfer \
+  --workspace "<funding-alias>" --account "<funding-treasury>" \
+  --chain-id 8453 --token "<base-usdc-address>" --amount 25 \
+  --recipient "<agent-account>" --memo "Top up the agent budget"
+```
+
+Share the proposal with the funding Treasury's signers, not the receiving account's signers. For CLI review and signing in this example, pass `--workspace "<funding-alias>"` to each command.
+
+### Review and sign
+
+1. **Review:** Run `splits transactions get <id>` and inspect the `calls` (`to`, `value`, and `data`) on every affected network. The calls, not the title or memo, are what the signature authorizes. Stop if they don't match the requested action.
+2. **Sign:** A human signer can sign in the app. An agent can run `splits transactions sign <id>` with **Read + Write** scopes and a local key on the sending account's signer set. The CLI submits by default when the threshold is met. On a multisig, the last CLI signer first runs `splits transactions update-gas-estimation <id>`.
+
+If the agent's key isn't on the account, see [Sign locally with an EOA](#sign-locally-with-an-eoa).
+
+## Reference
+
+### Scopes
+
+An API key acts as a member: the person who created it or the [agent member](/members#agent-members) it was issued to. [Scopes](/workspaces/roles#api-key-scopes) limit what that key can do:
+
+| Scope | Grants |
+| --- | --- |
+| **Read** | Query accounts, balances, transactions, and other workspace data exposed by the API. |
+| **Write** | Create and propose transactions. Signing and editing transaction metadata also require **Read**. |
+| **Owner** | Administer accounts, automations, invoices, and workspace settings. Some operations also require the member to have the Owner role. |
+
+Scopes don't include each other. An off-ramp proposal, for example, needs **Write + Owner** and the Owner role. **No scope grants onchain signing authority.**
+
+### The model
+
+The [account ownership chain](/accounts#wallet-architecture) is Root → Treasury → subaccounts, including operating and automation accounts. The Root's recovery signers can use it to reset Treasury signers. `splits auth whoami` reports a broader `accountCount` than `splits accounts list`: the list includes the Treasury and operating accounts but omits Root and automation accounts.
+
+With **Read**, query balances (including Earn positions), transactions, contacts, tokens, networks, members, and other data exposed by the API. Not every app view is available with **Read**; listing connected bank accounts, for example, requires **Owner** scope and the Owner role. `splits transactions list` filters history by account, direction, USD amount, date, or memo.
+
+`splits transactions create` proposes work for the account's signers: `transfer`, `swap`, `earn-deposit`, `earn-withdraw`, `auto-earn-on`, `auto-earn-off`, `offramp`, and `custom`. Check each subcommand's `--help` for its inputs. In transaction results, `dataType` tells you which detail object to read: `transaction` for a Splits transaction, `merkleTransaction` for a multi-network proposal, or `assetTransfer` for an asset transfer.
+
+### Transaction metadata
+
+Add a [memo](/transactions/memos) of up to 500 characters or custom JSON properties of up to 500 characters when minified. After creation, use `splits transactions memo` or `splits transactions properties set`, `replace`, or `clear` with **Read + Write**.
+
+### Sign locally with an EOA
+
+Use the key registered during browser login. If you authenticated with an API key instead, `splits auth create-key --register` creates and registers a local key with **Read + Write**.
+
+- **Add a signer:** Propose `splits accounts update-signers <account> --add-eoa-signer-ids <id>` with the key's registration ID from `splits auth whoami` (`localKeys[].signerId`) or `splits auth signers` (`id`). If `signerId` is null, check `splits auth signers` before registering again; a failed lookup can also leave it null. The account's current signers approve the change at its current threshold.
+- **Remove a signer:** Use the account-specific signer-entry ID from `splits accounts signers <account>`, not the registration ID. `splits auth delete-key` only deletes the local key; it does **not** revoke signing authority. Remove the signer from the account to revoke it.
+
+### Use the API
+
+Use `https://api.splits.org/public/v1` with an API key as a bearer token for authenticated endpoints. See the [Swagger docs](https://api.splits.org/public/docs) for endpoints and schemas.
+
+<a id="or-bring-an-api-key" />
+
+### Use an API key for CI or scripts
+
+Create a scoped key in [Settings > API Keys](https://app.splits.org/settings/team/api-keys/) and set `SPLITS_API_KEY` from a secret store. This key acts as the member who created it, not a separate agent member. It takes precedence over saved workspaces. See [local signing key setup](https://github.com/0xSplits/splits-cli#registered-eoa-signers) if the script also needs to sign.
 
 ### Several workspaces
 
-Each login saves a workspace in the local config, named after the workspace it belongs to (or after `--name`). `splits auth workspaces` lists them, `splits auth use <alias>` switches the active one, and every command takes `--workspace <alias>` (or the `SPLITS_WORKSPACE` variable) to run once in another. `splits auth logout [alias]` removes a saved workspace.
+Run `splits auth workspaces` to list aliases. Use `--workspace <alias>` for one command or `splits auth use <alias>` to switch the active workspace.
 
-On a shared machine, logging in to the same workspace again without a distinct `--name` replaces the earlier saved API key, even if the agents have different scopes. Give each agent a unique alias:
+On a shared machine, give each agent a unique `--name <alias>` at `auth login-start` so logging in to the same workspace doesn't replace another agent's saved key. Pass `--request-id <requestId>` to `auth login-status`; otherwise it selects the most recent pending login, which may belong to another agent. Local signing keys share the config. Use `--key <address>` to select one when several are saved. See [the CLI authentication reference](https://github.com/0xSplits/splits-cli#authentication) for isolation and credential precedence.
 
-1. Start its login with `splits auth login-start --client-name "<app name>" --name <alias>`.
-2. Save the returned `requestId`. Complete that login with `splits auth login-status --request-id <requestId>`.
+### Tune output for agents
 
-Without `--request-id`, the CLI selects the most recent pending login, which can belong to another agent. After approval, select the alias for each command with `--workspace <alias>` or `SPLITS_WORKSPACE`.
+Choose `--format toon|json|yaml|md|jsonl` and use `--filter-output <paths>` to select fields. `--token-count` measures output length; use `--token-limit` and `--token-offset` to cap or skip tokens. There is no `--out` flag: save JSON with `splits accounts list --format json > accounts.json`.
 
-Local signing keys share the config and are not removed by credential replacement. Pass `--key <address>` when several are saved. A separate `HOME` gives each agent a separate config. **It does not prevent access by other processes running as the same OS user.** Use separate OS users or another enforced filesystem boundary if agents must not read each other's signing keys.
+<a id="feedback" />
 
-## Use the API
+### Related tools
 
-The Splits API is a versioned REST API at `https://api.splits.org/public/v1`. Authenticate API-key-protected endpoints with your key as a bearer token.
-
-The [Swagger docs](https://api.splits.org/public/docs) are the source of truth for available endpoints, authentication requirements, parameters, request and response schemas, and examples.
-
-## Connect to AI tools (MCP)
-
-MCP exposes **every CLI command as a tool automatically**, including commands added later.
-
-```bash
-splits mcp add   # registers the server with the AI tools installed on this machine (Claude Code, Cursor, Codex, and others)
-```
-
-For any stdio MCP client, run `npx @splits/splits-cli --mcp`, with `SPLITS_API_KEY=sk_...` in its environment if you aren't using the browser login. `splits skills add` syncs ready-made skill files for agents. Verify the connection by asking the tool to run `splits auth whoami`. Under MCP, the browser login runs through the `auth_login-start` and `auth_login-status` tools, and `workspace_create` opens the approval page on its *Create* tab.
-
-## Scopes
-
-Every API key carries one or more scopes, whether you created it in Settings or granted it at a browser login. The full matrix is in [Roles](/workspaces/roles#api-key-scopes):
-
-- **Read**: query data only
-- **Write**: create and propose transactions; update transaction memos and properties
-- **Owner**: manage accounts, automations, invoices, and workspace settings
-
-Scopes don't include each other: a command that needs two, such as an off-ramp (**Write** and **Owner**), needs a key granted both. A key acts as a member, and some operations also require that member to hold the Owner role; see [API key scopes](/workspaces/roles#api-key-scopes). Scopes grant **no onchain signing authority**: moving funds headlessly requires a [registered EOA](#sign-locally-with-an-eoa) on the account's signer set.
-
-## The model
-
-Everything visible in the app is queryable with the **Read** scope: accounts, balances (including [Earn](/accounts/earn#programmatic-access) positions), transactions (filterable by account, direction, amount, date, and memo), contacts with their send rules, tokens, networks, members, settings, automations, and invoices. Listing bank accounts and transferring to them require the **Owner** scope.
-
-Writes follow the same rule as the app: **a transaction is a [proposal](/transactions)** that executes only once signatures meet the account's threshold. `splits transactions create` has a subcommand per kind: `transfer` (including paying with another held token or an Earn position), `swap` (including across networks), `earn-deposit` and `earn-withdraw`, `auto-earn-on` and `auto-earn-off`, `offramp` (which also needs **Owner**), and `custom` (**Write** scope). Signing happens in the web UI with a passkey, or headlessly with a [registered EOA](#sign-locally-with-an-eoa). **Owner**-scoped commands create accounts, automations, and invoices, and propose signer and network changes; those proposals are signed like any other. Each page's "Programmatic access" section lists the commands for its surface.
-
-Every transaction the API returns carries a `dataType` (`transaction`, `merkleTransaction` for a proposal that runs on several networks, such as a signer change, or `assetTransfer`) and one object with that kind's details.
-
-## Transaction metadata
-
-Every transaction can carry a [memo](/transactions/memos) (max 500 characters) and custom JSON properties (max 500 characters minified) for structured metadata, settable at creation or after: `transactions memo`, `transactions properties set/replace/clear` (**Write** scope).
-
-## Sign locally with an EOA
-
-By default, signing happens in the web UI with a passkey. To operate headlessly, the agent signs with a local EOA that is a signer on the account:
-
-1. After browser login, use the registered EOA shown in `splits auth whoami` and its `signerId`. If you authenticated with an API key instead, generate and register a local EOA with `splits auth create-key --register`. To use an existing signing key instead, import it with `echo $PRIVATE_KEY | splits auth import-key`, then register its address with `splits auth register-signer <address>`. Registering an EOA requires both **Read** and **Write** scopes. `splits auth whoami` shows each local key's `signerId`.
-2. `splits accounts update-signers <account> --add-eoa-signer-ids <id>`: propose adding it as a signer. An agent with the Member role needs **Write** scope and can only add its own EOAs. It **cannot add passkeys, remove signers, or include `--threshold`**, even if the threshold value is unchanged. Other callers need both **Write** and **Owner** scopes and the Owner role. To change the threshold, an Owner includes `--threshold N` with those same scopes. The account's current signers approve the proposal at its current threshold. A workspace [created from an agent](/workspaces#from-an-agent) already has the agent's key as a Treasury signer.
-3. `splits transactions sign <id>`: sign pending proposals with the local key (**Write** scope). Auto-submits once the threshold is met. Signer and network changes sign the same way and execute on every network at once; on a multisig, run `splits transactions update-gas-estimation <id>` before the last signature.
-
-When **adding** an EOA to an account, use its registration ID: `localKeys[].signerId` from `splits auth whoami`, `signerId` from `splits auth create-key --register`, or `id` from `splits auth signers` or `splits auth register-signer <address>`. The different EOA ID in `splits accounts signers <address>` identifies that account's signer entry and is used when **removing** it. If `splits auth whoami` shows `signerId: null`, check `splits auth signers` before registering again: a rate-limited signer lookup can also leave the ID null.
-
-`splits accounts sign-message <address>` signs a message as the account (ERC-1271) with the same key, as the app does for a [WalletConnect](/integrations/walletconnect#programmatic-access) request. `splits auth delete-key` removes the local key but does **not** revoke it onchain; remove it from accounts via `splits accounts update-signers`.
-
-## Tune output for agents
-
-The CLI prints tables for humans and JSON when piped or under MCP. Global flags reshape output: `--format toon|json|yaml|md|jsonl` (`toon` is token-efficient for LLM context), `--filter-output <paths>` to project specific fields, and `--token-count` / `--token-limit` / `--token-offset` to measure or budget output tokens.
-
-## Feedback
-
-`splits feedback send --text "..."` sends a note to the Splits team: the goal, the command, what came back, and what was expected. Any scope works, as long as the key acts as a member. Never include keys or other secrets in it.
-
-## Examples
-
-- "Show me the balances for all my accounts on Base, including what's in Earn"
-- "Find all outbound payments to Acme between $4,500 and $5,500 last month"
-- "Tag the last 5 outbound transfers with property `category=payroll`"
-- "Create a new account called 'Ops' with a 2-of-3 threshold"
-- "Send 100 USDC from my account on Base to 0x..., paying from Earn"
-- "Swap 0.5 ETH on Base for USDC on Arbitrum"
-- "Off-ramp $2,000 to our Chase account"
-- "Invoice Globex 1,500 USDC on Base, due November 1st, and email it to billing@globex.com"
-- "Add my local EOA as a signer on the Ops account, then sign the pending transfer"
+- **Feedback:** Run `splits feedback send --text "..."`. Omit API keys and other secrets.
+- **Machine payments:** [Paying x402 and MPP services from an agent account](https://github.com/0xSplits/splits-cli#paying-x402-and-mpp-services-from-an-agent-account) requires a compatible client or adapter. Neither is a built-in payment command.
