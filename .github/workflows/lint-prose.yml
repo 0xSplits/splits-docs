@@ -20,3 +20,34 @@ jobs:
       # check-prose.mjs has no dependencies, so there is no install step.
       - run: node scripts/check-prose.mjs --selftest
       - run: node scripts/check-prose.mjs --strict src/pages/solutions
+
+  vale-recovery:
+    if: github.event_name == 'pull_request'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install pinned Vale
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat .vale-version)
+          archive="vale_${version}_Linux_64-bit.tar.gz"
+          checksums="vale_${version}_checksums.txt"
+          cd "$RUNNER_TEMP"
+          gh release download "v$version" --repo vale-cli/vale --pattern "$archive" --pattern "$checksums"
+          sha256sum --ignore-missing -c "$checksums"
+          tar -xzf "$archive" vale
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Check changed Workspace Recovery lines
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/lint-prose.mjs --changed --base "$BASE_SHA"
+      - run: node --test scripts/lint-prose.test.mjs

@@ -17,6 +17,11 @@ pnpm build     # production build; validates every internal link
 pnpm preview   # preview the build
 ```
 
+For the Workspace Recovery prose pilot, put the [Vale release](https://github.com/vale-cli/vale/releases)
+listed in [`.vale-version`](.vale-version) on `PATH`, then run `pnpm lint:prose --changed`.
+It reports findings on changed lines relative to `origin/main`. Use `--base <ref>` for a different PR base
+and `--blocking` to try the candidate gate locally. `pnpm lint:prose` without flags still checks Solutions.
+
 ## Environment
 
 | Variable | Purpose |
